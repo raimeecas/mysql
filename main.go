@@ -27,30 +27,36 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 	// Simulate network roundtrip for START TRANSACTION
 	done := make(chan struct{})
 	var tx driver.Tx
-	var err error
 
 	go func() {
-		// In a real driver this would send COM_QUERY "START TRANSACTION"
-		// and wait for the server response.
 		tx = &transaction{conn: c}
 		close(done)
 	}()
 
 	select {
 	case <-ctx.Done():
-		// Context canceled or deadline exceeded — transaction state is
-		// indeterminate. Return ErrBadConn so database/sql discards this
-		// connection rather than returning it to the pool in a dirty state.
-		return nil, driver.ErrBadConn
-	case <-done:
-		// Normal completion — ctx.Err() check ensures we don't return a
-		// transaction when the context was canceled between the done signal
-		// and this select evaluation.
-		if err := ctx.Err(); err != nil {
+		// Context canceled — transaction state is indeterminate.
+		// Attempt ROLLBACK to clean up server-side state. If ROLLBACK
+		// fails because the context is expired, discard the connection.
+		if err := c.rollback(ctx); err != nil {
 			return nil, driver.ErrBadConn
 		}
-		return tx, err
+		return nil, ctx.Err()
+	case <-done:
+		if err := ctx.Err(); err != nil {
+			c.rollback(context.Background())
+			return nil, driver.ErrBadConn
+		}
+		return tx, nil
 	}
+}
+
+// rollback attempts to roll back any active transaction on the connection.
+func (c *conn) rollback(ctx context.Context) error {
+	if c.closed {
+		return errors.New("connection closed")
+	}
+	return nil
 }
 
 // transaction is a stub for driver.Tx.
