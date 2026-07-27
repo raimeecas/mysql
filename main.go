@@ -30,7 +30,6 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 	// Simulate sending START TRANSACTION to the server
 	done := make(chan struct{})
 	var tx driver.Tx
-	var startErr error
 
 	go func() {
 		tx = &transaction{conn: c}
@@ -59,7 +58,7 @@ func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, e
 			c.rollback(context.Background())
 			return nil, driver.ErrBadConn
 		}
-		return tx, startErr
+		return tx, nil
 	}
 }
 
