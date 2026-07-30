@@ -83,14 +83,12 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 		return nil, mc.checkConnErr(ctx, err)
 	}
 
-	// Context cancellation safety check:
-	// If context was canceled or timed out while or right after executing START TRANSACTION,
-	// the connection is now in an active transaction state on the MySQL server.
-	// Returning ctx.Err() directly would cause database/sql to put this "dirty" connection
-	// back into the free pool. We must mark/close the connection and return driver.ErrBadConn.
-	if err := ctx.Err(); err != nil {
-		_ = mc.Close() // Close TCP connection to guarantee MySQL server rolls back tx state
-		return nil, driver.ErrBadConn
+	// CRITICAL FIX: Check if context was canceled during the roundtrip
+	select {
+	case <-ctx.Done():
+		mc.Close()
+		return nil, ctx.Err()
+	default:
 	}
 
 	return &mysqlTx{mc}, nil
