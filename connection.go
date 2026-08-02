@@ -141,6 +141,22 @@ func (mc *mysqlConn) exec(ctx context.Context, query string) error {
 	// Make the net write operation context-aware using SetWriteDeadline
 	if deadline, ok := ctx.Deadline(); ok {
 		netConn.SetWriteDeadline(deadline)
+	} else if ctx.Done() != nil {
+		// Context has cancellation but no deadline (cancel-only).
+		// Spawn a watcher goroutine to close the net connection if context is canceled during Write.
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-ctx.Done():
+				mc.mu.Lock()
+				if mc.netConn != nil {
+					mc.netConn.Close()
+				}
+				mc.mu.Unlock()
+			case <-done:
+			}
+		}()
 	} else {
 		netConn.SetWriteDeadline(time.Time{})
 	}
