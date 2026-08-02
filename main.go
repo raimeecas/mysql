@@ -2,6 +2,11 @@ package main
 
 import "fmt"
 
+// Greet returns a formatted greeting string.
+func Greet(name string) string {
+	return fmt.Sprintf("Hello, %s!", name)
+}
+
 func main() {
-	fmt.Println("Hello, Bounty Hunter!")
+	fmt.Println(Greet("Bounty Hunter"))
 }
