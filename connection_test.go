@@ -6,7 +6,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this file,
 // You can obtain one at http://mozilla.org/MPL/2.0/.
 
-package mysql
+package main
 
 import (
 	"context"
@@ -49,8 +49,6 @@ func (m *mockNetConn) Write(b []byte) (int, error) {
 				return 0, errors.New("write timeout")
 			}
 		} else {
-			// Without deadline, we simulate blocking behavior but allow check cancellation via done channel in production
-			// For testing simple cancellation, we sleep or wait for cancel in select
 			time.Sleep(m.writeDelay)
 		}
 	}

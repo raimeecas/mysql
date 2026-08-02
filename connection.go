@@ -6,7 +6,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this file,
 // You can obtain one at http://mozilla.org/MPL/2.0/.
 
-package mysql
+package main
 
 import (
 	"context"
@@ -78,6 +78,17 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 			return nil, driver.ErrBadConn
 		}
 		if err != nil {
+			var netErr net.Error
+			isTimeout := errors.As(err, &netErr) && netErr.Timeout()
+			if isTimeout || err.Error() == "write timeout" || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				mc.mu.Lock()
+				mc.closed = true
+				if mc.netConn != nil {
+					mc.netConn.Close()
+				}
+				mc.mu.Unlock()
+				return nil, driver.ErrBadConn
+			}
 			return nil, err
 		}
 	}
@@ -100,6 +111,17 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 		return nil, driver.ErrBadConn
 	}
 	if err != nil {
+		var netErr net.Error
+		isTimeout := errors.As(err, &netErr) && netErr.Timeout()
+		if isTimeout || err.Error() == "write timeout" || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			mc.mu.Lock()
+			mc.closed = true
+			if mc.netConn != nil {
+				mc.netConn.Close()
+			}
+			mc.mu.Unlock()
+			return nil, driver.ErrBadConn
+		}
 		return nil, err
 	}
 
