@@ -73,11 +73,11 @@ func (m *mockNetConn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-func (m *mockNetConn) Read(b []byte) (int, error)         { return 0, nil }
-func (m *mockNetConn) LocalAddr() net.Addr                { return nil }
-func (m *mockNetConn) RemoteAddr() net.Addr               { return nil }
-func (m *mockNetConn) SetDeadline(t time.Time) error      { return nil }
-func (m *mockNetConn) SetReadDeadline(t time.Time) error  { return nil }
+func (m *mockNetConn) Read(b []byte) (int, error)        { return 0, nil }
+func (m *mockNetConn) LocalAddr() net.Addr               { return nil }
+func (m *mockNetConn) RemoteAddr() net.Addr              { return nil }
+func (m *mockNetConn) SetDeadline(t time.Time) error     { return nil }
+func (m *mockNetConn) SetReadDeadline(t time.Time) error { return nil }
 
 func TestBeginTxContextCancellation(t *testing.T) {
 	mockNet := &mockNetConn{
