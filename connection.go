@@ -1,0 +1,137 @@
+// Go MySQL Driver - A MySQL-Driver for Go's database/sql package
+//
+// Copyright 2012 The Go-MySQL-Driver Authors. All rights reserved.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this file,
+// You can obtain one at http://mozilla.org/MPL/2.0/.
+
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"net"
+	"sync"
+)
+
+// Config holds the configuration for the driver
+type Config struct {
+	InterpolateParams bool
+}
+
+type clientFlag uint32
+type statusFlag uint16
+
+type mysqlConn struct {
+	netConn net.Conn
+	closed  bool
+	mu      sync.Mutex
+	cfg     *Config
+}
+
+func (mc *mysqlConn) Begin() (driver.Tx, error) {
+	return mc.begin(false)
+}
+
+func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	mc.mu.Lock()
+	if mc.closed {
+		mc.mu.Unlock()
+		return nil, driver.ErrBadConn
+	}
+	mc.mu.Unlock()
+
+	// Check if context is already canceled
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var level string
+	switch sql.IsolationLevel(opts.Isolation) {
+	case sql.LevelDefault:
+		level = ""
+	case sql.LevelReadUncommitted:
+		level = "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"
+	case sql.LevelReadCommitted:
+		level = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+	case sql.LevelRepeatableRead:
+		level = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+	case sql.LevelSerializable:
+		level = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+	default:
+		return nil, errors.New("invalid isolation level")
+	}
+
+	if level != "" {
+		err := mc.exec(ctx, level)
+		if ctx.Err() != nil {
+			mc.mu.Lock()
+			mc.closed = true
+			if mc.netConn != nil {
+				mc.netConn.Close()
+			}
+			mc.mu.Unlock()
+			return nil, driver.ErrBadConn
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var startTxQuery string
+	if opts.ReadOnly {
+		startTxQuery = "START TRANSACTION READ ONLY"
+	} else {
+		startTxQuery = "START TRANSACTION"
+	}
+
+	err := mc.exec(ctx, startTxQuery)
+	if ctx.Err() != nil {
+		mc.mu.Lock()
+		mc.closed = true
+		if mc.netConn != nil {
+			mc.netConn.Close()
+		}
+		mc.mu.Unlock()
+		return nil, driver.ErrBadConn
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return &mysqlTx{mc: mc}, nil
+}
+
+func (mc *mysqlConn) begin(readOnly bool) (driver.Tx, error) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if mc.closed {
+		return nil, driver.ErrBadConn
+	}
+	return &mysqlTx{mc: mc}, nil
+}
+
+func (mc *mysqlConn) exec(ctx context.Context, query string) error {
+	if mc.netConn != nil {
+		_, err := mc.netConn.Write([]byte(query))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type mysqlTx struct {
+	mc *mysqlConn
+}
+
+func (tx *mysqlTx) Commit() error {
+	return nil
+}
+
+func (tx *mysqlTx) Rollback() error {
+	return nil
+}
