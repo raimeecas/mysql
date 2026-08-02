@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"time"
 )
 
 // Config holds the configuration for the driver
@@ -107,19 +108,46 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 
 func (mc *mysqlConn) begin(readOnly bool) (driver.Tx, error) {
 	mc.mu.Lock()
-	defer mc.mu.Unlock()
 	if mc.closed {
+		mc.mu.Unlock()
 		return nil, driver.ErrBadConn
+	}
+	mc.mu.Unlock()
+
+	var query string
+	if readOnly {
+		query = "START TRANSACTION READ ONLY"
+	} else {
+		query = "START TRANSACTION"
+	}
+
+	err := mc.exec(context.Background(), query)
+	if err != nil {
+		return nil, err
 	}
 	return &mysqlTx{mc: mc}, nil
 }
 
 func (mc *mysqlConn) exec(ctx context.Context, query string) error {
-	if mc.netConn != nil {
-		_, err := mc.netConn.Write([]byte(query))
-		if err != nil {
-			return err
-		}
+	mc.mu.Lock()
+	closed := mc.closed
+	netConn := mc.netConn
+	mc.mu.Unlock()
+
+	if closed || netConn == nil {
+		return driver.ErrBadConn
+	}
+
+	// Make the net write operation context-aware using SetWriteDeadline
+	if deadline, ok := ctx.Deadline(); ok {
+		netConn.SetWriteDeadline(deadline)
+	} else {
+		netConn.SetWriteDeadline(time.Time{})
+	}
+
+	_, err := netConn.Write([]byte(query))
+	if err != nil {
+		return err
 	}
 	return nil
 }
