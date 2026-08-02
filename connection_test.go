@@ -6,7 +6,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this file,
 // You can obtain one at http://mozilla.org/MPL/2.0/.
 
-package mysql
+package main
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,30 +22,54 @@ import (
 // mockNetConn simulates a network connection with controllable write delay and deadline support
 type mockNetConn struct {
 	net.Conn
-	writeDelay time.Duration
-	closed     bool
+	writeDelay    time.Duration
+	closed        bool
+	writeDeadline time.Time
+	mu            sync.Mutex
 }
 
 func (m *mockNetConn) Write(b []byte) (int, error) {
-	if m.closed {
+	m.mu.Lock()
+	closed := m.closed
+	deadline := m.writeDeadline
+	m.mu.Unlock()
+
+	if closed {
 		return 0, errors.New("connection closed")
 	}
+
 	if m.writeDelay > 0 {
-		time.Sleep(m.writeDelay)
+		if !deadline.IsZero() {
+			select {
+			case <-time.After(m.writeDelay):
+			case <-time.After(time.Until(deadline)):
+				m.mu.Lock()
+				m.closed = true
+				m.mu.Unlock()
+				return 0, errors.New("write timeout")
+			}
+		} else {
+			time.Sleep(m.writeDelay)
+		}
 	}
 	return len(b), nil
 }
 
 func (m *mockNetConn) Close() error {
+	m.mu.Lock()
 	m.closed = true
+	m.mu.Unlock()
 	return nil
 }
 
 func (m *mockNetConn) SetWriteDeadline(t time.Time) error {
-	// If deadline is in the past, simulate a write timeout by closing the connection immediately
+	m.mu.Lock()
+	m.writeDeadline = t
+	// If deadline is in the past, simulate immediate timeout
 	if !t.IsZero() && t.Before(time.Now()) {
 		m.closed = true
 	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -81,7 +106,10 @@ func TestBeginTxContextCancellation(t *testing.T) {
 		t.Error("expected connection to be marked closed")
 	}
 
-	if !mockNet.closed {
+	mockNet.mu.Lock()
+	netClosed := mockNet.closed
+	mockNet.mu.Unlock()
+	if !netClosed {
 		t.Error("expected network connection to be closed")
 	}
 }
@@ -115,7 +143,10 @@ func TestBeginTxContextCancellationDuringIsolationSetting(t *testing.T) {
 		t.Error("expected connection to be marked closed")
 	}
 
-	if !mockNet.closed {
+	mockNet.mu.Lock()
+	netClosed := mockNet.closed
+	mockNet.mu.Unlock()
+	if !netClosed {
 		t.Error("expected network connection to be closed")
 	}
 }
@@ -147,7 +178,10 @@ func TestBeginTxSuccess(t *testing.T) {
 		t.Error("connection should not be closed on success")
 	}
 
-	if mockNet.closed {
+	mockNet.mu.Lock()
+	netClosed := mockNet.closed
+	mockNet.mu.Unlock()
+	if netClosed {
 		t.Error("network connection should not be closed on success")
 	}
 }
@@ -237,5 +271,46 @@ func TestBeginLegacy(t *testing.T) {
 
 	if tx == nil {
 		t.Fatal("expected non-nil transaction")
+	}
+}
+
+func TestBeginTxCancelOnlyContextDuringWrite(t *testing.T) {
+	mockNet := &mockNetConn{
+		writeDelay: 100 * time.Millisecond,
+	}
+
+	mc := &mysqlConn{
+		netConn: mockNet,
+		cfg:     &Config{},
+		closed:  false,
+	}
+
+	// Create a context with cancellation but no deadline (cancel-only)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	// Cancel the context after 50ms (during the mock query write delay)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	_, err := mc.BeginTx(ctx, driver.TxOptions{})
+	if err == nil {
+		t.Fatal("expected error from BeginTx with cancel-only context")
+	}
+
+	if !errors.Is(err, driver.ErrBadConn) {
+		t.Errorf("expected driver.ErrBadConn, got %v", err)
+	}
+
+	if !mc.closed {
+		t.Error("expected connection to be marked closed after context cancellation")
+	}
+
+	mockNet.mu.Lock()
+	netClosed := mockNet.closed
+	mockNet.mu.Unlock()
+	if !netClosed {
+		t.Error("expected network connection to be closed after context cancellation")
 	}
 }
