@@ -72,7 +72,7 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 			mc.mu.Lock()
 			mc.closed = true
 			if mc.netConn != nil {
-				mc.netConn.Close()
+				_ = mc.netConn.Close()
 			}
 			mc.mu.Unlock()
 			return nil, driver.ErrBadConn
@@ -84,7 +84,7 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 				mc.mu.Lock()
 				mc.closed = true
 				if mc.netConn != nil {
-					mc.netConn.Close()
+					_ = mc.netConn.Close()
 				}
 				mc.mu.Unlock()
 				return nil, driver.ErrBadConn
@@ -105,7 +105,7 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 		mc.mu.Lock()
 		mc.closed = true
 		if mc.netConn != nil {
-			mc.netConn.Close()
+			_ = mc.netConn.Close()
 		}
 		mc.mu.Unlock()
 		return nil, driver.ErrBadConn
@@ -117,7 +117,7 @@ func (mc *mysqlConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 			mc.mu.Lock()
 			mc.closed = true
 			if mc.netConn != nil {
-				mc.netConn.Close()
+				_ = mc.netConn.Close()
 			}
 			mc.mu.Unlock()
 			return nil, driver.ErrBadConn
@@ -162,7 +162,7 @@ func (mc *mysqlConn) exec(ctx context.Context, query string) error {
 
 	// Make the net write operation context-aware using SetWriteDeadline
 	if deadline, ok := ctx.Deadline(); ok {
-		netConn.SetWriteDeadline(deadline)
+		_ = netConn.SetWriteDeadline(deadline)
 	} else if ctx.Done() != nil {
 		// Context has cancellation but no deadline (cancel-only).
 		// Spawn a watcher goroutine to close the net connection if context is canceled during Write.
@@ -173,14 +173,14 @@ func (mc *mysqlConn) exec(ctx context.Context, query string) error {
 			case <-ctx.Done():
 				mc.mu.Lock()
 				if mc.netConn != nil {
-					mc.netConn.Close()
+					_ = mc.netConn.Close()
 				}
 				mc.mu.Unlock()
 			case <-done:
 			}
 		}()
 	} else {
-		netConn.SetWriteDeadline(time.Time{})
+		_ = netConn.SetWriteDeadline(time.Time{})
 	}
 
 	_, err := netConn.Write([]byte(query))
